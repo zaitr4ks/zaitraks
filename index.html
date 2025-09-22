@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Генератор личностей</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .container {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 2.5rem;
+        }
+        .card {
+            background-color: #ffffff;
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            padding: 2rem;
+            margin-bottom: 2rem;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .document-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.875rem;
+        }
+        .document-table td {
+            padding: 0.75rem;
+            border-bottom: 1px solid #e5e7eb;
+        }
+        .document-table td:first-child {
+            font-weight: 600;
+            color: #4b5563;
+            width: 35%;
+        }
+        .document-table td:last-child {
+            color: #1f2937;
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        #logOutput {
+            background-color: #111827;
+            color: #d1d5db;
+            font-family: 'Courier New', Courier, monospace;
+            padding: 1.5rem;
+            border-radius: 0.5rem;
+            max-height: 250px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            font-size: 0.875rem;
+        }
+        .log-line {
+            line-height: 1.5;
+        }
+        .delete-btn {
+            background-color: #ef4444;
+            color: white;
+            padding: 8px 16px;
+            border-radius: 9999px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            transition: background-color 0.3s;
+        }
+        .delete-btn:hover {
+            background-color: #dc2626;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen flex items-center justify-center py-10">
+    <div class="container mx-auto p-4 md:p-8">
+        <h1 class="text-3xl md:text-4xl font-bold text-center text-gray-800 mb-2">Генератор и база данных личностей</h1>
+        <p class="text-center text-gray-600 mb-6">
+            Ваш уникальный идентификатор пользователя: <span id="userIdDisplay" class="font-mono text-sm bg-gray-200 rounded px-2 py-1">Загрузка...</span>
+        </p>
+
+        <div class="card flex flex-col items-center">
+            <h2 class="text-xl font-semibold mb-4">Сгенерировать новую личность</h2>
+            <button id="generateBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-8 rounded-full shadow-lg transition-all duration-300">
+                Сгенерировать и сохранить
+            </button>
+        </div>
+
+        <div class="card">
+            <h2 class="text-xl font-semibold mb-4">Журнал генерации</h2>
+            <div id="logOutput" class="space-y-2">
+                <p>Нажмите на кнопку "Сгенерировать", чтобы запустить процесс...</p>
+            </div>
+        </div>
+
+        <h2 class="text-2xl font-bold text-center text-gray-800 mb-4">Сохраненные личности</h2>
+        <div id="loading" class="flex justify-center my-8 hidden">
+            <div class="loader"></div>
+        </div>
+        <div id="personalitiesContainer" class="space-y-6">
+            <!-- Сюда будут динамически загружаться личности из Firestore -->
+        </div>
+    </div>
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Глобальные переменные, предоставленные средой
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+        const generateBtn = document.getElementById('generateBtn');
+        const loadingDiv = document.getElementById('loading');
+        const personalitiesContainer = document.getElementById('personalitiesContainer');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const logOutput = document.getElementById('logOutput');
+
+        const firstNamesMale = ['АЛЕКСЕЙ', 'ДМИТРИЙ', 'ИВАН', 'ЕВГЕНИЙ', 'НИКОЛАЙ', 'СЕРГЕЙ'];
+        const firstNamesFemale = ['АННА', 'ОЛЬГА', 'ЕЛЕНА', 'МАРИЯ', 'ТАТЬЯНА', 'НАТАЛЬЯ'];
+        const lastNames = ['ИВАНОВ', 'ПЕТРОВ', 'СМИРНОВ', 'КУЗНЕЦОВ', 'ПОПОВ', 'ВАСИЛЬЕВ'];
+        const middleNamesMale = ['ИВАНОВИЧ', 'АЛЕКСЕЕВИЧ', 'ДМИТРИЕВИЧ', 'СЕРГЕЕВИЧ', 'НИКОЛАЕВИЧ'];
+        const middleNamesFemale = ['ИВАНОВНА', 'АЛЕКСЕЕВНА', 'ДМИТРИЕВНА', 'СЕРГЕЕВНА', 'НИКОЛАЕВНА'];
+        const cities = ['г. Москва', 'г. Санкт-Петербург', 'г. Екатеринбург', 'г. Новосибирск', 'г. Казань'];
+
+        function log(message) {
+            const p = document.createElement('p');
+            p.textContent = `> ${message}`;
+            p.classList.add('log-line');
+            logOutput.appendChild(p);
+            logOutput.scrollTop = logOutput.scrollHeight;
+        }
+
+        function getRandomElement(arr) {
+            return arr[Math.floor(Math.random() * arr.length)];
+        }
+
+        function getRandomDate(startYear, endYear) {
+            const start = new Date(startYear, 0, 1);
+            const end = new Date(endYear, 11, 31);
+            const randomTime = start.getTime() + Math.random() * (end.getTime() - start.getTime());
+            const randomDate = new Date(randomTime);
+            
+            const day = String(randomDate.getDate()).padStart(2, '0');
+            const month = String(randomDate.getMonth() + 1).padStart(2, '0');
+            const year = randomDate.getFullYear();
+            return `${day}.${month}.${year}`;
+        }
+
+        function addYears(dateString, years) {
+            const [day, month, year] = dateString.split('.').map(Number);
+            const date = new Date(year + years, month - 1, day);
+            const newDay = String(date.getDate()).padStart(2, '0');
+            const newMonth = String(date.getMonth() + 1).padStart(2, '0');
+            const newYear = date.getFullYear();
+            return `${newDay}.${newMonth}.${newYear}`;
+        }
+
+        function generateRandomPerson() {
+            log('Запускаю процесс генерации...');
+            const gender = Math.random() > 0.5 ? 'МУЖСКОЙ' : 'ЖЕНСКОЙ';
+            log(`Выбираю случайный пол: ${gender}`);
+
+            const firstName = gender === 'МУЖСКОЙ' ? getRandomElement(firstNamesMale) : getRandomElement(firstNamesFemale);
+            const middleName = gender === 'МУЖСКОЙ' ? getRandomElement(middleNamesMale) : getRandomElement(middleNamesFemale);
+            const lastName = getRandomElement(lastNames) + (gender === 'ЖЕНСКОЙ' ? 'А' : '');
+            log(`Выбраны имена: ${lastName}, ${firstName}, ${middleName}`);
+
+            const dob = getRandomDate(1950, 2005);
+            log(`Генерирую дату рождения: ${dob}`);
+
+            const issueDate = getRandomDate(2010, 2025);
+            const expiryDate = addYears(issueDate, 10);
+            log(`Генерирую случайную дату выдачи (${issueDate}) и срок действия (${expiryDate})`);
+
+            const documentNumber = `${Math.floor(Math.random() * 9000) + 1000} ${Math.floor(Math.random() * 900000) + 100000}`;
+            log(`Генерирую номер документа: ${documentNumber}`);
+
+            const pob = getRandomElement(cities);
+            const issuingAuthority = `ОМВД ${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 900) + 100}`;
+            
+            const person = {
+                lastName: lastName,
+                firstName: firstName,
+                middleName: middleName,
+                dob: dob,
+                pob: pob,
+                citizenship: 'РОССИЙСКАЯ ФЕДЕРАЦИЯ',
+                gender: gender,
+                documentNumber: documentNumber,
+                issueDate: issueDate,
+                expiryDate: expiryDate,
+                issuingAuthority: issuingAuthority
+            };
+            log('Данные личности полностью сформированы. Готовлюсь к сохранению.');
+            return person;
+        }
+
+        async function savePersonality() {
+            logOutput.innerHTML = ''; // Очистка журнала
+            generateBtn.disabled = true;
+            try {
+                const newPerson = generateRandomPerson();
+                const collectionPath = `/artifacts/${appId}/users/${userId}/generated_personalities`;
+                log(`Отправляю данные в Firestore по пути: ${collectionPath}`);
+                await addDoc(collection(db, collectionPath), {
+                    ...newPerson,
+                    createdAt: serverTimestamp()
+                });
+                log('Данные успешно сохранены в базе!');
+            } catch (error) {
+                log(`Ошибка при сохранении: ${error.message}`);
+                console.error("Error adding document: ", error);
+            } finally {
+                generateBtn.disabled = false;
+            }
+        }
+        
+        async function deletePersonality(docId) {
+            log(`Удаляю запись с ID: ${docId}`);
+            try {
+                const docRef = doc(db, `/artifacts/${appId}/users/${userId}/generated_personalities`, docId);
+                await deleteDoc(docRef);
+                log('Запись успешно удалена.');
+            } catch (error) {
+                log(`Ошибка при удалении: ${error.message}`);
+                console.error("Error removing document: ", error);
+            }
+        }
+
+        function renderPersonalities(personalities) {
+            personalitiesContainer.innerHTML = '';
+            if (personalities.length === 0) {
+                personalitiesContainer.innerHTML = '<p class="text-center text-gray-500">Пока нет сохраненных личностей.</p>';
+                return;
+            }
+
+            personalities.forEach((person, index) => {
+                const docHtml = `
+                    <div class="card" id="card-${person.id}">
+                        <div class="flex justify-between items-start mb-4">
+                            <h3 class="text-lg font-semibold">Личность №${index + 1}</h3>
+                            <button class="delete-btn" data-doc-id="${person.id}">Удалить</button>
+                        </div>
+                        <div class="border border-gray-200 rounded-lg overflow-hidden">
+                            <table class="document-table">
+                                <tbody>
+                                    <tr><td>ФАМИЛИЯ</td><td>${person.lastName}</td></tr>
+                                    <tr><td>ИМЯ</td><td>${person.firstName}</td></tr>
+                                    <tr><td>ОТЧЕСТВО</td><td>${person.middleName}</td></tr>
+                                    <tr><td>ДАТА РОЖДЕНИЯ</td><td>${person.dob}</td></tr>
+                                    <tr><td>МЕСТО РОЖДЕНИЯ</td><td>${person.pob}</td></tr>
+                                    <tr><td>ГРАЖДАНСТВО</td><td>${person.citizenship}</td></tr>
+                                    <tr><td>ПОЛ</td><td>${person.gender}</td></tr>
+                                    <tr><td>НОМЕР ДОКУМЕНТА</td><td>${person.documentNumber}</td></tr>
+                                    <tr><td>ДАТА ВЫДАЧИ</td><td>${person.issueDate}</td></tr>
+                                    <tr><td>СРОК ДЕЙСТВИЯ</td><td>${person.expiryDate}</td></tr>
+                                    <tr><td>ОРГАН ВЫДАЧИ</td><td>${person.issuingAuthority}</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+                personalitiesContainer.innerHTML += docHtml;
+            });
+            
+            document.querySelectorAll('.delete-btn').forEach(button => {
+                button.addEventListener('click', (event) => {
+                    const docId = event.target.getAttribute('data-doc-id');
+                    deletePersonality(docId);
+                });
+            });
+        }
+
+        async function initApp() {
+            try {
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                // Аутентификация пользователя
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                auth.onAuthStateChanged(user => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                        setupRealtimeListener();
+                    }
+                });
+
+                generateBtn.addEventListener('click', savePersonality);
+            } catch (error) {
+                console.error("Initialization failed: ", error);
+                userIdDisplay.textContent = "Ошибка загрузки";
+            }
+        }
+
+        function setupRealtimeListener() {
+            const collectionPath = `/artifacts/${appId}/users/${userId}/generated_personalities`;
+            const q = collection(db, collectionPath);
+            loadingDiv.classList.remove('hidden');
+
+            onSnapshot(q, (querySnapshot) => {
+                const personalities = [];
+                querySnapshot.forEach((doc) => {
+                    personalities.push({ id: doc.id, ...doc.data() });
+                });
+                
+                // Сортировка по дате создания
+                personalities.sort((a, b) => b.createdAt.toDate() - a.createdAt.toDate());
+                
+                loadingDiv.classList.add('hidden');
+                renderPersonalities(personalities);
+            }, (error) => {
+                console.error("Error fetching documents: ", error);
+                loadingDiv.classList.add('hidden');
+            });
+        }
+        
+        initApp();
+    </script>
+</body>
+</html>
+
